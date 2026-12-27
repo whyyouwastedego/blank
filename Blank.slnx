@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Blank.Desktop/Blank.Desktop.csproj" />
+  <Project Path="Blank.Interop/Blank.Interop.csproj" />
+  <Project Path="Blank.Tests/Blank.Tests.csproj" />
+</Solution>

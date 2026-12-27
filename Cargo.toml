@@ -1,0 +1,3 @@
+[workspace]
+members=["Blank.Core"]
+resolver="2"

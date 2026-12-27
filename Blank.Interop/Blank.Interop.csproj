@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<Target Name="BuildRust" BeforeTargets="PrepareForBuild" Condition="'$(SkipRust)'!='true'">
+<Exec WorkingDirectory=".." Command="cargo build --release"/>
+</Target>
+<ItemGroup><None Include="../target/release/blank_core.dll" Link="blank_core.dll" CopyToOutputDirectory="PreserveNewest" /></ItemGroup></Project>
