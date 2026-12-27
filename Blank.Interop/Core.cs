@@ -24,6 +24,7 @@ public record Item
     public double X { get; init; }
     public double Y { get; init; }
     public double W { get; init; } = 180; public double H { get; init; } = 110;
+    public double WrapWidth { get; init; } = -1;
     public double Angle { get; init; }
     public double Opacity { get; init; } = 1;
     public double Font { get; init; } = 16; public bool Locked { get; init; }
@@ -51,4 +52,5 @@ public sealed class Core : SafeHandleZeroOrMinusOneIsInvalid
         finally { blank_free(p); }
     }
 }
+
 

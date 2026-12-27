@@ -12,18 +12,9 @@ internal static class BoardExport
         float w = (Math.Abs(c * r.Width) + Math.Abs(s * r.Height)) / 2, h = (Math.Abs(c * r.Height) + Math.Abs(s * r.Width)) / 2;
         return new(r.MidX - w, r.MidY - h, r.MidX + w, r.MidY + h);
     }
-    static SKPoint Port(SKRect r, SKPoint p, string mode)
+    static SKPoint Port(Item a, Item b, string mode)
     {
-        var dx = p.X - r.MidX; var dy = p.Y - r.MidY;
-        float k = Math.Max(.001f, Math.Max(Math.Abs(dx) / Math.Max(1, r.Width / 2), Math.Abs(dy) / Math.Max(1, r.Height / 2)));
-        return mode switch
-        {
-            "left" => new(r.Left, r.MidY),
-            "right" => new(r.Right, r.MidY),
-            "top" => new(r.MidX, r.Top),
-            "bottom" => new(r.MidX, r.Bottom),
-            _ => new(r.MidX + dx / k, r.MidY + dy / k)
-        };
+        var p = BoardGeometry.Port(a, b, mode); return new((float)p.X, (float)p.Y);
     }
     public static byte[] Render(List<Item> items, bool dark, string ext, Func<Item, Stream> openImage = null)
     {
@@ -47,8 +38,8 @@ internal static class BoardExport
             using var fill = new SKPaint { IsAntialias = true };
             foreach (var i in items.Where(t => t.Kind == "edge"))
             {
-                var a = Box(objects[i.A]); var b = Box(objects[i.B]);
-                var p = Port(a, Center(b), i.StartPort); var q = Port(b, Center(a), i.EndPort);
+                var a = objects[i.A]; var b = objects[i.B];
+                var p = Port(a, b, i.StartPort); var q = Port(b, a, i.EndPort);
                 float m = (p.X + q.X) / 2;
                 SKPoint u = new(m, p.Y), v = new(m, q.Y);
                 using var path = new SKPath();
@@ -105,7 +96,7 @@ internal static class BoardExport
                 {
                     c.ClipRect(r);
                     ink.Color = Alpha(color.Alpha < 100 ? fg : color.Red * .3 + color.Green * .6 + color.Blue * .1 > 155 ? SKColor.Parse("#202531") : SKColors.White);
-                    int pad = i.Kind == "text" ? 10 : 16;
+                    int pad = BoardGeometry.Pad(i);
                     float top = r.Top + pad;
                     if (i.Kind is "card" or "file" or "url" or "code")
                     {
@@ -119,7 +110,7 @@ internal static class BoardExport
                         foreach (var word in paragraph.Split(' '))
                         {
                             var next = line == "" ? word : line + " " + word;
-                            if (line != "" && font.MeasureText(next) > r.Width - 2 * pad) { Line(line); line = word; } else line = next;
+                            if (line != "" && (i.Kind != "text" || i.WrapWidth > 0) && font.MeasureText(next) > r.Width - 2 * pad) { Line(line); line = word; } else line = next;
                             if (top > r.Bottom) break;
                         }
                         Line(line); if (top > r.Bottom) break;

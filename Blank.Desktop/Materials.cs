@@ -65,49 +65,74 @@ partial class Shell
         if (!i.Locked) TypeOnBoard(i);
     }
     Action finishTyping;
-    void TypeOnBoard(Item item)
+    internal void TypeOnBoard(Item item)
     {
         finishTyping?.Invoke();
         if (item.Kind == "edge") { Ask("Подпись", item.Text, s => Edit([item with { Text = s }])); return; }
-        var host = center;
+        var host = center; var board = b; var ink = board.TextColor(item);
+        var overlay = new Canvas { ClipToBounds = true };
+        int pad = BoardGeometry.Pad(item);
         var edit = new TextBox
         {
             Text = item.Text,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-            FontSize = Math.Clamp(item.Font * b.Zoom, 12, 64),
-            Padding = new(Math.Clamp((item.Kind == "text" ? 9 : 15) * b.Zoom, 6, 32)),
-            Background = panel,
-            Foreground = Ink,
-            BorderBrush = blue,
-            BorderThickness = new(1.5),
-            CornerRadius = new(6),
-            MaxHeight = Math.Max(110, b.Bounds.Height * .7),
-            MinHeight = 48,
-            Width = Math.Clamp(item.W * b.Zoom, 160, Math.Max(170, b.Bounds.Width - 32))
+            FontFamily = BoardGeometry.Family,
+            FontSize = Math.Clamp(item.Font, 6, 300),
+            Padding = new(pad),
+            MinHeight = 0,
+            MinWidth = 0,
+            Background = Brushes.Transparent,
+            Foreground = ink,
+            CaretBrush = ink,
+            SelectionBrush = Brush.Parse("#553977FA"),
+            SelectionForegroundBrush = ink,
+            BorderThickness = new(0),
+            BorderBrush = Brushes.Transparent,
+            FocusAdorner = null,
+            RenderTransformOrigin = RelativePoint.TopLeft,
+            VerticalContentAlignment = VerticalAlignment.Top,
+            UseLayoutRounding = false,
+            Opacity = item.Opacity
         };
+        foreach (var suffix in new[] { "", "Focused", "PointerOver", "Disabled" })
+        {
+            edit.Resources["TextControlBackground" + suffix] = Brushes.Transparent;
+            edit.Resources["TextControlBorderBrush" + suffix] = Brushes.Transparent;
+            edit.Resources["TextControlForeground" + suffix] = ink;
+        }
+        ScrollViewer.SetHorizontalScrollBarVisibility(edit, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
+        ScrollViewer.SetVerticalScrollBarVisibility(edit, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
+        bool done = false;
         void Position()
         {
-            double x = item.X * b.Zoom + b.PanX, y = item.Y * b.Zoom + b.PanY;
-            edit.Margin = new(Math.Clamp(x, 2, Math.Max(2, host.Bounds.Width - edit.Width - 6)), Math.Clamp(y, 2, Math.Max(2, host.Bounds.Height - 95)), 0, 0);
+            if (done) return;
+            var live = BoardGeometry.Measure(item with { Text = edit.Text ?? "" }, true);
+            board.Editing = live; board.InvalidateVisual();
+            edit.Width = live.W; edit.Height = live.H;
+            var half = new Point(live.W / 2, live.H / 2);
+            var middle = BoardGeometry.Center(live) * board.Zoom + new Point(board.PanX, board.PanY);
+            edit.RenderTransform = new MatrixTransform(Matrix.CreateTranslation(-half.X, -half.Y) *
+                Matrix.CreateRotation(live.Angle * Math.PI / 180) * Matrix.CreateScale(board.Zoom, board.Zoom) *
+                Matrix.CreateTranslation(middle.X, middle.Y));
         }
-        Position(); host.Children.Add(edit);
-        bool done = false;
         void Finish(bool apply)
         {
-            if (done) return; done = true; finishTyping = null;
-            host.Children.Remove(edit);
-            if (apply && Find(item.Id) is Item old && old.Text != edit.Text) Guard(() => Edit([old with { Text = edit.Text ?? "" }]));
+            if (done) return;
+            done = true; finishTyping = null;
+            board.Editing = null; host.Children.Remove(overlay); board.InvalidateVisual();
+            if (apply && Find(item.Id) is Item old && old.Text != edit.Text)
+                Guard(() => Edit([BoardGeometry.Measure(item with { Text = edit.Text ?? "" }, true)]));
         }
+        overlay.Children.Add(edit); host.Children.Add(overlay); Position();
         finishTyping = () => Finish(true);
+        edit.TextChanged += (_, _) => Position();
         edit.LostFocus += (_, _) => Finish(true);
         edit.AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key == Key.Escape || e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
             {
-                e.Handled = true; Finish(e.Key == Key.Enter); b.Focus();
+                e.Handled = true; Finish(e.Key == Key.Enter); board.Focus();
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Dispatcher.UIThread.Post(() => { if (!done) { Position(); edit.Focus(); edit.SelectAll(); } }, DispatcherPriority.Loaded);

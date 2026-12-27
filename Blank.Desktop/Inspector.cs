@@ -16,7 +16,7 @@ partial class Shell
         void Apply(Func<Item, Item> fn, bool refresh = true)
         {
             if (project != db) return;
-            var items = all.Where(x => ids.Contains(x.Id)).Select(fn).Where(x => x != Find(x.Id)).ToList();
+            var items = all.Where(x => ids.Contains(x.Id)).Select(x => x.Kind == "text" && x.WrapWidth < 0 ? BoardGeometry.Measure(x) : x).Select(fn).Select(x => BoardGeometry.Measure(x, true)).Where(x => x != Find(x.Id)).ToList();
             if (items.Count == 0) return;
             if (refresh) { Edit(items); return; }
             all = db.Call(new { op = "edit", put = items }).Items;
@@ -149,7 +149,13 @@ partial class Shell
                 return field;
             }
             Choose("Позиция", Line(5, Value("X", i.X, (x, v) => x with { X = v }), Value("Y", i.Y, (x, v) => x with { Y = v })));
-            Choose("Размер", Line(5, Value("W", i.W, (x, v) => x with { W = Math.Clamp(v, 1, 1e9) }), Value("H", i.H, (x, v) => x with { H = Math.Clamp(v, 1, 1e9) })));
+            if (i.Kind == "text")
+            {
+                var dimensions = Label($"{i.W:0.#} × {i.H:0.#}", 12, false, Secondary); dimensions.Margin = new(0, 0, 6, 0);
+                Choose("Размер", dimensions);
+                if (i.WrapWidth > 0) Add(Entry("text", "По ширине текста", () => Apply(x => x with { WrapWidth = 0 })));
+            }
+            else Choose("Размер", Line(5, Value("W", i.W, (x, v) => x with { W = Math.Clamp(v, 1, 1e9) }), Value("H", i.H, (x, v) => x with { H = Math.Clamp(v, 1, 1e9) })));
             Choose("Поворот", Value("", i.Angle, (x, v) => x with { Angle = v }, "°"));
             Choose("Непрозрачность", Value("", i.Opacity * 100, (x, v) => x with { Opacity = Math.Clamp(v / 100, 0, 1) }, "%"));
             if (i.Kind is not ("image" or "line" or "pen")) Choose("Размер текста", Value("", i.Font, (x, v) => x with { Font = Math.Clamp(v, 6, 300) }, "px"));

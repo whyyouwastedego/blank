@@ -56,9 +56,10 @@ partial class Shell
     }
     Control Wordmark(double size)
     {
-        var word = Label("Blank", size, true); word.FontWeight = FontWeight.Bold; word.LetterSpacing = -size * .055;
+        var word = Label("Blank", size, true); word.FontWeight = FontWeight.ExtraBold; word.LetterSpacing = -size * .055;
         var dot = new Border { Background = blue, Width = size * .205, Height = size * .205, CornerRadius = new(10), Margin = new(1, size * .54, 0, 0) };
-        return Line(0, word, dot);
+        var symbol = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse("M2 1 H59 C78 1 89 12 89 26 C89 36 84 43 76 46 C88 49 94 58 94 70 C94 87 81 99 61 99 H2 V76 H55 V63 H2 V40 H55 V27 H2 Z"), Width = size * .86, Height = size * .9, Stretch = Stretch.Uniform, Fill = blue, Margin = new(0, 0, size * .18, 0) };
+        return Line(0, symbol, word, dot);
     }
     Button ThemeButton() => Icon(dark ? "sun" : "moon", dark ? "Светлая тема" : "Тёмная тема", Theme);
     Border Header(bool editor)
@@ -234,5 +235,6 @@ partial class Shell
         else { if (left.IsVisible) Toggle(true); clean = true; ShowProps(false); }
     }
 }
+
 
 

@@ -18,7 +18,7 @@ partial class Shell : Window
     Core db; string path = "", active = "", folder = "";
     List<Item> all = [], clip = []; List<string> tabs = [];
     Board b = new(); StackPanel tree, tbar, props, tools; TextBox search; TextBlock zoom;
-    Grid layout; Border left, right; Panel center; internal Control InspectorView => right;
+    Grid layout; Border left, right; Panel center; internal Control InspectorView => right; internal Panel Surface => center;
     record Camera(double X, double Y, double Z);
     record Session(string Active, List<string> Tabs, Dictionary<string, Camera> Cameras);
     Dictionary<string, Camera> cameras = new();
@@ -37,6 +37,7 @@ partial class Shell : Window
     static ScrollViewer Scroll(Control c, bool horiz = false) => new() { Content = c, HorizontalScrollBarVisibility = horiz ? Avalonia.Controls.Primitives.ScrollBarVisibility.Auto : Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = horiz ? Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled : Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
     public Shell()
     {
+        using (var iconData = Avalonia.Platform.AssetLoader.Open(new Uri("avares://Blank.Desktop/Blank.ico"))) base.Icon = new WindowIcon(iconData);
         Directory.CreateDirectory(home); ReadBindings(); Width = 1350; Height = 850; MinWidth = 1040; MinHeight = 580; FontFamily = new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter"); WindowDecorations = WindowDecorations.BorderOnly; FontSize = 13; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Closing += (_, e) => { try { Save(); } catch (Exception ex) { e.Cancel = true; Error(ex); } };
         Closed += (_, _) => db?.Dispose();
@@ -147,6 +148,7 @@ partial class Shell : Window
         if (Find(active)?.Kind != "board" || put.Any(i => tabs.Contains(i.Id))) Go(active); else { Tree(); Reload(); }
     }
 }
+
 
 
 

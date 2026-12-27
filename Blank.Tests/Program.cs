@@ -1,3 +1,4 @@
+using Avalonia.Input;
 using Avalonia;
 if (args.Contains("--window"))
 {
@@ -89,10 +90,65 @@ class WindowTest : Application
                     bitmap.Render(view); bitmap.Save(Path.Combine(folder, "inspector.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
                 }
                 Console.WriteLine("Window navigation OK");
+                var board = w.Surface.Children.OfType<Board>().Single();
+                var text = BoardGeometry.Measure(new Item { Kind = "text", Text = "Текст", X = 20, Y = 40, W = 340, H = 285, Font = 16 });
+                if (text.W >= 90 || text.H >= 50 || text.W < 32) throw new Exception("Tight text bounds");
+                var turned = text with { Angle = 151 };
+                var fixedCorner = BoardGeometry.Rotate(turned, new Point(turned.X, turned.Y));
+                var otherCorner = fixedCorner + BoardGeometry.Turn(new Point(text.W * 2, text.H * 2), turned.Angle);
+                var scaled = BoardGeometry.Resize(turned, fixedCorner, otherCorner);
+                if (Math.Abs(scaled.Font - 32) > .0001 || ((Vector)(BoardGeometry.Rotate(scaled, new Point(scaled.X, scaled.Y)) - fixedCorner)).Length > .001) throw new Exception("Resized text");
+                var port = BoardGeometry.Port(scaled, text, "top");
+                var local = BoardGeometry.Turn(port - BoardGeometry.Center(scaled), -scaled.Angle);
+                if (Math.Abs(local.Y + scaled.H / 2) > .001 || Math.Abs(local.X) > .001) throw new Exception("Port");
+                Console.WriteLine("Text, scaling, rotated anchors OK");
+                void Snapshot(string name)
+                {
+                    if (Environment.GetEnvironmentVariable("BLANK_TEST_RENDER") is not string target) return;
+                    using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(PixelSize.FromSize(w.Surface.Bounds.Size, 1));
+                    bitmap.Render(w.Surface); bitmap.Save(Path.Combine(target, name + ".png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+                }
+                var sticky = board.Items.First(x => x.Kind == "sticky"); board.Selected = [sticky.Id]; board.FocusItem(sticky); board.Zoom = 1; board.FocusItem(sticky);
+                w.TypeOnBoard(sticky); await Task.Delay(350); Snapshot("sticky");
+                if (board.Editing?.Id != sticky.Id) throw new Exception("No live editor");
+                board.Focus(); await Task.Delay(100);
+                text = text with { X = 100, Y = 154, Font = 24 };
+                var a = BoardGeometry.Measure(text);
+                var b = a with { Id = "second", X = 338, Y = 326, Angle = -23 };
+                board.Query = null; board.PanX = board.PanY = 0; board.Items = [a, b, new Item { Kind = "edge", A = a.Id, B = b.Id }]; board.Selected = [b.Id]; board.Refresh(); await Task.Delay(200); Snapshot("ports");
+                List<Item> updates = [];
+                board.Commit = changes => updates = changes; board.Changed = () => { };
+                void Drag(Point start, Point finish)
+                {
+                    using var pointer = new Pointer(45, PointerType.Mouse, true);
+                    start = board.TranslatePoint(start, w)!.Value; finish = board.TranslatePoint(finish, w)!.Value;
+                    var down = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed);
+                    var move = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other);
+                    var up = new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased);
+                    board.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, board, pointer, w, start, 1, new PointerPointProperties(), KeyModifiers.None));
+                    board.RaiseEvent(new PointerPressedEventArgs(board, pointer, w, start, 2, down, KeyModifiers.None, 1));
+                    board.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, board, pointer, w, finish, 3, move, KeyModifiers.None));
+                    board.RaiseEvent(new PointerReleasedEventArgs(board, pointer, w, finish, 4, up, KeyModifiers.None, MouseButton.Left));
+                }
+                board.Selected.Clear();
+                Drag(new Point(a.X + a.W + 6, a.Y + a.H / 2), BoardGeometry.Center(b));
+                if (updates.Count != 1 || updates[0].Kind != "edge" || updates[0].Arrow != "none" || updates[0].A != a.Id || updates[0].B != b.Id) throw new Exception($"Port drag {updates.Count}, selected {board.Selected.Count}, editing {board.Editing?.Kind}");
+                board.Selected = [b.Id]; updates.Clear();
+                var corner = BoardGeometry.Rotate(b, new Point(b.X + b.W, b.Y + b.H));
+                Drag(corner, corner + BoardGeometry.Turn(new Point(b.W, b.H), b.Angle));
+                if (updates.Count != 1 || Math.Abs(updates[0].Font - b.Font * 2) > .01) throw new Exception("Text corner drag");
+                Console.WriteLine("Pointer link and resize OK");
             }
-            finally { w.Close(); File.Delete(path); }
+            catch (Exception ex) { Console.Error.WriteLine(ex); desktop.Shutdown(1); }
+            finally { if (w.IsVisible) w.Close(); File.Delete(path); }
         }; base.OnFrameworkInitializationCompleted();
     }
 }
+
+
+
+
+
+
 
 

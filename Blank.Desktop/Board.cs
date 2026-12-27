@@ -12,6 +12,7 @@ sealed class Board : Control
     public List<string[]> Edges = [];
     public HashSet<string> Selected = [];
     public Action<List<Item>> Commit = null!;
+    public Item? Editing;
     public Action Changed = null!;
     public Action<Item> Open = null!;
     public Func<double, double, double, double, List<Item>> Query = null!;
@@ -44,7 +45,10 @@ sealed class Board : Control
     void Reset() { preview.Clear(); drag = ""; draft = null; guide = guideY = null; InvalidateVisual(); }
     public Action<Exception> Failure; public Item Resolve(string id) => index[id]; public void Refresh()
     {
-        Reset(); visible = null; index = Items.ToDictionary(i => i.Id);
+        Reset(); visible = null;
+        if (!Graph) for (var n = 0; n < Items.Count; n++)
+            if (Items[n] is { Kind: "text", WrapWidth: < 0 }) Items[n] = BoardGeometry.Measure(Items[n]);
+        index = Items.ToDictionary(i => i.Id);
         Selected.IntersectWith(index.Keys);
         foreach (var id in images.Keys.ToArray())
             if (!index.ContainsKey(id)) { images[id].Dispose(); images.Remove(id); }
@@ -55,12 +59,12 @@ sealed class Board : Control
     Rect Box(Item i) => Graph ? new(i.X - 16, i.Y - 16, 32, 32) : new(i.X, i.Y, i.W, i.H);
     Rect Extent()
     {
-        var boxes = Items.Where(i => Graph || i.Kind != "edge").Select(Box);
+        var boxes = Items.Where(i => Graph || i.Kind != "edge").Select(i => Graph ? Box(i) : BoardGeometry.Bounds(i));
         return boxes.DefaultIfEmpty(new Rect(0, 0, 1, 1)).Aggregate((a, b) => a.Union(b));
     }
     public void FocusItem(Item i)
     {
-        Selected = [i.Id]; Center(Box(i).Center);
+        Selected = [i.Id]; Center(Box(index.GetValueOrDefault(i.Id, i)).Center);
     }
     void Center(Point p)
     {
@@ -84,7 +88,7 @@ sealed class Board : Control
         }
         return visible;
     }
-    Item Live(Item i) => preview.GetValueOrDefault(i.Id, i);
+    Item Live(Item i) => Editing?.Id == i.Id ? Editing : preview.GetValueOrDefault(i.Id, i);
     static IBrush Paint(string s, IBrush fallback)
     {
         return Color.TryParse(s, out var c) ? new SolidColorBrush(c) : fallback;
@@ -174,7 +178,7 @@ sealed class Board : Control
             foreach (var i in rows.Where(i => i.Kind != "edge")) Draw(d, Live(i), hi);
             if (draft != null) Draw(d, draft, hi);
             if (drag == "pen") for (int n = 1; n < ink.Count; n++) d.DrawLine(new Pen(fg, 2), ink[n - 1], ink[n]);
-            if (drag == "edge") d.DrawLine(hi, start, now);
+            LinkOverlay(d);
             if (drag == "box") d.DrawRectangle(Brush.Parse("#183975FF"), hi, new Rect(start, now).Normalize());
             if (guide is double x) d.DrawLine(hi, new(x, View.Top), new(x, View.Bottom));
             if (guideY is double gy) d.DrawLine(hi, new(View.Left, gy), new(View.Right, gy));
@@ -192,8 +196,8 @@ sealed class Board : Control
     }
     StreamGeometry Connector(Item i, Item a, Item b, out Point p, out Point q)
     {
-        p = Port(Box(a), Box(b).Center, i.StartPort);
-        q = Port(Box(b), Box(a).Center, i.EndPort);
+        p = BoardGeometry.Port(a, b, i.StartPort);
+        q = BoardGeometry.Port(b, a, i.EndPort);
         double m = (p.X + q.X) / 2;
         Point u = new(m, p.Y), v = new(m, q.Y);
         var path = new StreamGeometry();
@@ -204,27 +208,26 @@ sealed class Board : Control
         g.EndFigure(false);
         return path;
     }
-    static Point Port(Rect b, Point p, string port)
+    IBrush Fill(Item i) => Paint(i.Color, i.Kind switch
     {
-        switch (port)
-        {
-            case "top": return new(b.Center.X, b.Top);
-            case "bottom": return new(b.Center.X, b.Bottom);
-            case "left": return new(b.Left, b.Center.Y);
-            case "right": return new(b.Right, b.Center.Y);
-        }
-        var v = p - b.Center;
-        return b.Center + v / Math.Max(.001, Math.Max(Math.Abs(v.X) / Math.Max(1, b.Width / 2), Math.Abs(v.Y) / Math.Max(1, b.Height / 2)));
+        "text" or "frame" => Brushes.Transparent,
+        "sticky" => Brush.Parse("#FFE595"),
+        _ => Dark ? Brush.Parse("#303036") : Brushes.White
+    });
+    public IBrush TextColor(Item i)
+    {
+        if (Fill(i) is ISolidColorBrush solid && solid.Color.A > 100)
+            return solid.Color.R * .3 + solid.Color.G * .6 + solid.Color.B * .1 > 155 ? Brush.Parse("#202531") : Brushes.White;
+        return fg;
     }
     void Draw(DrawingContext d, Item i, Pen hi)
     {
         var r = Box(i);
         var p = r.Center;
-        using (d.PushTransform(Matrix.CreateTranslation(-p.X, -p.Y) * Matrix.CreateRotation(i.Angle * Math.PI / 180) * Matrix.CreateTranslation(p.X, p.Y)))
+        using var rotation = d.PushTransform(Matrix.CreateTranslation(-p.X, -p.Y) * Matrix.CreateRotation(i.Angle * Math.PI / 180) * Matrix.CreateTranslation(p.X, p.Y));
         using (d.PushOpacity(Math.Clamp(i.Opacity, 0, 1)))
         {
-            bool plain = i.Kind is "text" or "frame";
-            var fill = Paint(i.Color, plain ? Brushes.Transparent : i.Kind == "sticky" ? Brush.Parse("#FFE595") : Dark ? Brush.Parse("#303036") : Brushes.White);
+            var fill = Fill(i);
             var pen = new Pen(Paint(i.Stroke, i.Kind is "pen" or "line" ? fg : Brush.Parse(Dark ? "#626B7D" : "#A5AFBF")), i.Kind is "pen" or "line" ? 2 : 1);
             if (i.Kind == "ellipse") d.DrawEllipse(fill, pen, r);
             else if (i.Kind == "line") d.DrawLine(pen, i.Points == "up" ? r.BottomLeft : r.TopLeft, i.Points == "up" ? r.TopRight : r.BottomRight);
@@ -261,22 +264,22 @@ sealed class Board : Control
                 }
             }
             else d.DrawRectangle(fill, i.Kind == "text" ? null : pen, r, 8, 8);
-            if (i.Kind != "image")
+            if (i.Kind != "image" && i.Id != Editing?.Id)
             {
                 using var clip = d.PushClip(r);
-                var ink = fg;
-                if (fill is ISolidColorBrush solid && solid.Color.A > 100) ink = (solid.Color.R * .3 + solid.Color.G * .6 + solid.Color.B * .1) > 155 ? Brush.Parse("#202531") : Brushes.White;
+                var ink = TextColor(i);
                 bool material = i.Kind is "file" or "card" or "url" or "code";
                 if (material)
                 {
                     Glyph.Draw(d, i.Kind is "card" or "code" ? "note" : i.Kind, ink, 16, new Point(r.X + 15, r.Y + 14));
                     Label(d, new(r.X + 39, r.Y + 15), i.Kind switch { "file" => "Вложение", "card" => "Markdown", "code" => "Код", _ => "Веб-страница" }, 12, ink);
                 }
-                var padding = i.Kind == "text" ? 10 : 16;
-                Label(d, new(r.X + padding, r.Y + (material ? 41 : padding)), i.Text, Math.Clamp(i.Font, 6, 300), ink, Math.Max(1, r.Width - padding * 2));
+                var padding = BoardGeometry.Pad(i);
+                using var layout = BoardGeometry.Layout(i, ink, r.Width - padding * 2);
+                layout.Draw(d, new Point(r.X + padding, r.Y + (material ? 41 : padding)));
             }
         }
-        if (Selected.Contains(i.Id))
+        if (Selected.Contains(i.Id) && Editing?.Id != i.Id)
         {
             d.DrawRectangle(null, hi, r);
             if (!i.Locked && Selected.Count == 1)
@@ -308,6 +311,61 @@ sealed class Board : Control
                Math.Abs(v.Y * Math.Cos(a) - v.X * Math.Sin(a)) <= b.Height / 2;
     }
     IEnumerable<Item> Group(Item i) => !Graph && !string.IsNullOrEmpty(i.Group) ? Items.Where(j => j.Group == i.Group) : new[] { i };
+    static readonly string[] Sides = ["top", "right", "bottom", "left"];
+    readonly Cursor cross = new(StandardCursorType.Cross);
+    string hovered = "", startPort = "auto";
+    // Handle positions are extended slightly in screen space, including at low zoom.
+    Point Dot(Item i, string side)
+    {
+        var p = BoardGeometry.Port(i, i, side);
+        var offset = side switch { "top" => new Point(0, -1), "bottom" => new Point(0, 1), "left" => new Point(-1, 0), _ => new Point(1, 0) };
+        return p + BoardGeometry.Turn(offset * 6 / Zoom, i.Angle);
+    }
+    bool CanLink(Item i) => !Graph && Tool == "select" && Editing == null && i.Kind != "edge" && !i.Locked;
+    Item? LinkHandle(Point p, out string port)
+    {
+        port = "auto";
+        foreach (var i in Visible().AsEnumerable().Reverse())
+        {
+            if (!CanLink(i) || !BoardGeometry.Bounds(i).Inflate(14 / Zoom).Contains(p)) continue;
+            foreach (var side in Sides)
+                if (((Vector)(Dot(i, side) - p)).Length < 7 / Zoom) { port = side; return i; }
+        }
+        return null;
+    }
+    Item? Target(Point pos) => Visible().LastOrDefault(i => i.Kind != "edge" && i.Id != source &&
+        (Inside(i, pos) || Sides.Any(side => ((Vector)(Dot(i, side) - pos)).Length <= 10 / Zoom)));
+    string DropSide(Item item, Point pos) => Sides.FirstOrDefault(side => ((Vector)(Dot(item, side) - pos)).Length <= 10 / Zoom) ?? "auto";
+    void LinkOverlay(DrawingContext d)
+    {
+        if (Graph || Editing != null) return;
+        if (drag == "edge" && index.TryGetValue(source, out var src))
+        {
+            var dst = Target(now);
+            var from = BoardGeometry.Port(src, dst ?? new Item { X = now.X, Y = now.Y, W = 0, H = 0 }, startPort);
+            var to = dst == null ? now : BoardGeometry.Port(dst, src, DropSide(dst, now));
+            d.DrawLine(new Pen(blue, 1.7 / Zoom), from, to);
+            d.DrawEllipse(blue, null, from, 3 / Zoom, 3 / Zoom);
+            if (dst != null)
+            {
+                d.DrawEllipse(blue, new Pen(Brushes.White, 1 / Zoom), to, 4 / Zoom, 4 / Zoom);
+                var mid = Box(dst).Center;
+                using var tr = d.PushTransform(Matrix.CreateTranslation(-mid.X, -mid.Y) * Matrix.CreateRotation(dst.Angle * Math.PI / 180) * Matrix.CreateTranslation(mid.X, mid.Y));
+                d.DrawRectangle(null, new Pen(blue, 1 / Zoom), Box(dst));
+            }
+            return;
+        }
+        if (drag != "" || Tool != "select" || Selected.Count > 1) return;
+        foreach (var key in Selected.Append(hovered).Distinct())
+        {
+            if (!index.TryGetValue(key, out var i) || !CanLink(i)) continue;
+            foreach (var side in Sides) d.DrawEllipse(blue, new Pen(Brushes.White, 1.2 / Zoom), Dot(i, side), 3.6 / Zoom, 3.6 / Zoom);
+        }
+    }
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e); hovered = ""; InvalidateVisual();
+    }
     Point RotateHandle(Rect r) => new(r.Center.X, r.Top - 24 / Zoom);
     Item? ResizeHit()
     {
@@ -316,7 +374,7 @@ sealed class Board : Control
             var i = index[id]; if (i.Locked || i.Kind == "edge") continue;
             var r = Box(i);
             foreach (var corner in new[] { r.TopLeft, r.TopRight, r.BottomLeft, r.BottomRight })
-                if (((Vector)(corner - start)).Length < 8 / Zoom) { opposite = r.Center * 2 - corner; return i; }
+                if (((Vector)(BoardGeometry.Rotate(i, corner) - start)).Length < 8 / Zoom) { opposite = BoardGeometry.Rotate(i, r.Center * 2 - corner); return i; }
         }
         return null;
     }
@@ -336,9 +394,13 @@ sealed class Board : Control
             mapArea = Extent().Union(View); drag = "map"; Navigate(origin); return;
         }
         if (Space || Tool == "hand" || props.IsMiddleButtonPressed) { drag = "pan"; return; }
-        if (hit != null && e.ClickCount == 2) { Open(hit); return; }
+        if (!Graph && Tool == "select" && Selected.Count <= 1 && LinkHandle(start, out var port) is Item originItem)
+        {
+            source = originItem.Id; startPort = port; drag = "edge"; InvalidateVisual(); return;
+        }
+        if (hit != null && e.ClickCount == 2 && Tool == "select") { e.Pointer.Capture(null); Open(hit); return; }
         if (Graph) { Selected = hit == null ? [] : [hit.Id]; drag = "pan"; }
-        else if (Tool == "edge") { if (hit != null && hit.Kind != "edge") { source = hit.Id; drag = "edge"; } }
+        else if (Tool == "edge") { if (hit != null && hit.Kind != "edge") { source = hit.Id; startPort = "auto"; drag = "edge"; } }
         else if (Tool == "pen") { ink = [start]; drag = "pen"; }
         else if (Tool != "select")
         {
@@ -350,11 +412,12 @@ sealed class Board : Control
                 Y = start.Y,
                 W = 180,
                 H = Tool == "text" ? 58 : 145,
-                Text = Tool == "text" ? "Текст" : Tool == "sticky" ? "Стикер" : ""
-            }; drag = "create";
+                WrapWidth = 0,
+                Text = Tool == "text" ? "Текст" : ""
+            }; draft = BoardGeometry.Measure(draft); drag = "create";
         }
         else if (Selected.Count == 1 && index[Selected.First()] is { Locked: false, Kind: not "edge" } rot &&
-                ((Vector)(start - RotateHandle(Box(rot)))).Length < 9 / Zoom)
+                ((Vector)(start - BoardGeometry.Rotate(rot, RotateHandle(Box(rot))))).Length < 9 / Zoom)
         {
             drag = "rotate"; source = rot.Id;
         }
@@ -380,7 +443,18 @@ sealed class Board : Control
     static Item Stretch(Item i, Rect r) => i with { X = r.X, Y = r.Y, W = Math.Max(1, r.Width), H = Math.Max(1, r.Height) };
     protected override void OnPointerMoved(PointerEventArgs e)
     {
-        if (drag == "") return;
+        if (drag == "")
+        {
+            if (Tool != "select" || Graph || Editing != null || Selected.Count > 1) return;
+            var pos = World(e.GetPosition(this));
+            var handle = LinkHandle(pos, out _);
+            var item = handle ?? Visible().LastOrDefault(i => CanLink(i) && Inside(i, pos));
+            var next = item?.Id ?? "";
+            if (next != hovered) { hovered = next; InvalidateVisual(); }
+            if (handle != null) { if (Cursor != cross) Cursor = cross; }
+            else if (Cursor == cross) Cursor = Cursor.Default;
+            return;
+        }
         var screen = e.GetPosition(this); now = World(screen);
         var v = now - start;
         if (drag == "pan")
@@ -392,17 +466,22 @@ sealed class Board : Control
         {
             var i = index[source];
             var delta = now - Box(i).Center;
-            double degrees = i.Angle + Math.Atan2(delta.X, -delta.Y) * 180 / Math.PI;
+            var initial = start - Box(i).Center;
+            double degrees = i.Angle + (Math.Atan2(delta.Y, delta.X) - Math.Atan2(initial.Y, initial.X)) * 180 / Math.PI;
             if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) degrees = Math.Round(degrees / 15) * 15;
             preview[source] = i with { Angle = (degrees % 360 + 360) % 360 };
         }
         else if (drag == "pen") ink.Add(now);
         else if (drag == "create" && draft != null && ((Vector)v).Length * Zoom > 4)
-            draft = Stretch(draft, new Rect(start, now).Normalize()) with { Points = v.X * v.Y < 0 ? "up" : "" };
+        {
+            var r = new Rect(start, now).Normalize();
+            draft = draft.Kind == "text" ? BoardGeometry.Measure(draft with { X = r.X, Y = r.Y, WrapWidth = Math.Max(32, r.Width - 10) }) :
+              Stretch(draft, r) with { Points = v.X * v.Y < 0 ? "up" : "" };
+        }
         else if (drag == "size")
         {
             var i = index[source];
-            preview[source] = Stretch(i, new Rect(opposite, now).Normalize());
+            preview[source] = BoardGeometry.Resize(i, opposite, now);
         }
         else if (drag == "move" && Selected.Count > 0 && ((Vector)v).Length * Zoom > 2)
         {
@@ -441,8 +520,12 @@ sealed class Board : Control
     }
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
-        if (drag == "edge" && Hit(World(e.GetPosition(this))) is Item end && end.Id != source && end.Kind != "edge")
-            draft = new Item { Parent = ParentId, Kind = "edge", A = source, B = end.Id };
+        if (drag == "edge")
+        {
+            var pos = World(e.GetPosition(this));
+            if (Target(pos) is Item end)
+                draft = new Item { Parent = ParentId, Kind = "edge", A = source, B = end.Id, StartPort = startPort, EndPort = DropSide(end, pos), Arrow = Tool == "edge" ? "end" : "none" };
+        }
         if (drag == "pen" && ink.Count > 1)
         {
             var i = Stretch(new Item { Parent = ParentId, Kind = "pen" }, new Rect(ink.Min(a => a.X), ink.Min(a => a.Y),
@@ -452,14 +535,14 @@ sealed class Board : Control
         if (drag == "box")
         {
             var r = new Rect(start, now).Normalize();
-            Selected.UnionWith(Items.Where(i => i.Kind != "edge" && r.Intersects(Box(i))).SelectMany(Group).Select(i => i.Id));
+            Selected.UnionWith(Items.Where(i => i.Kind != "edge" && r.Intersects(BoardGeometry.Bounds(i))).SelectMany(Group).Select(i => i.Id));
         }
         var add = draft;
         if (add != null) { preview[add.Id] = add; Tool = "select"; Selected = [add.Id]; }
         var changes = preview.Values.ToList(); Reset(); e.Pointer.Capture(null);
         if (changes.Count > 0) Commit(changes);
         Changed();
-        if (add?.Kind is "text" or "sticky") Open(add);
+        if (add?.Kind is "text" or "sticky" && index.TryGetValue(add.Id, out var placed)) Open(placed);
     }
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) => Reset();
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
@@ -470,6 +553,8 @@ sealed class Board : Control
         e.Handled = true; InvalidateVisual(); Changed();
     }
 }
+
+
 
 
 
