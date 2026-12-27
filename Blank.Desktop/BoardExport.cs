@@ -36,6 +36,7 @@ internal static class BoardExport
             using var ink = new SKPaint { IsAntialias = true };
             using var pen = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2, StrokeCap = SKStrokeCap.Round };
             using var fill = new SKPaint { IsAntialias = true };
+            List<(SKPoint tip, SKPoint from, SKColor color)> arrows = [];
             foreach (var i in items.Where(t => t.Kind == "edge"))
             {
                 var a = objects[i.A]; var b = objects[i.B];
@@ -48,14 +49,8 @@ internal static class BoardExport
                 if (i.Route == "curve") path.CubicTo(u, v, q);
                 else { if (bend) { path.LineTo(u); path.LineTo(v); } path.LineTo(q); }
                 pen.Color = SKColor.TryParse(i.Stroke, out var stroke) ? stroke : fg; c.DrawPath(path, pen);
-                void Head(SKPoint to, SKPoint from)
-                {
-                    float angle = MathF.Atan2(to.Y - from.Y, to.X - from.X);
-                    foreach (float t in new[] { angle - .47f, angle + .47f })
-                        c.DrawLine(to.X, to.Y, to.X - 12 * MathF.Cos(t), to.Y - 12 * MathF.Sin(t), pen);
-                }
-                if (i.Arrow is "start" or "both") Head(p, bend && Math.Abs(m - p.X) > 1 ? u : q);
-                if (i.Arrow is "end" or "both") Head(q, bend && Math.Abs(m - q.X) > 1 ? v : p);
+                if (i.Arrow is "start" or "both") arrows.Add((p, bend && Math.Abs(m - p.X) > 1 ? u : q, pen.Color));
+                if (i.Arrow is "end" or "both" or "") arrows.Add((q, bend && Math.Abs(m - q.X) > 1 ? v : p, pen.Color));
                 ink.Color = fg; c.DrawText(i.Text, m, (p.Y + q.Y) / 2 - 9, SKTextAlign.Left, font, ink);
             }
             foreach (var i in objects.Values)
@@ -100,7 +95,7 @@ internal static class BoardExport
                     float top = r.Top + pad;
                     if (i.Kind is "card" or "file" or "url" or "code")
                     {
-                        font.Size = 12; c.DrawText(i.Kind switch { "file" => "Вложение", "card" => "Markdown", "code" => "Код", _ => "Веб-страница" }, r.Left + pad, top + 12, SKTextAlign.Left, font, ink); top += 25;
+                        font.Size = (float)(12 * BoardGeometry.BadgeScale(i)); c.DrawText(i.Kind switch { "file" => "Вложение", "card" => "Markdown", "code" => "Код", _ => "Веб-страница" }, r.Left + pad, top + font.Size, SKTextAlign.Left, font, ink); top = r.Top + (float)BoardGeometry.TextTop(i);
                     }
                     font.Size = (float)Math.Clamp(i.Font, 6, 300);
                     void Line(string value) { c.DrawText(value, r.Left + pad, top - font.Metrics.Ascent, SKTextAlign.Left, font, ink); top += font.Spacing; }
@@ -117,6 +112,19 @@ internal static class BoardExport
                     }
                 }
                 c.Restore();
+            }
+            foreach (var (tip, from, color) in arrows)
+            {
+                var dx = tip.X - from.X; var dy = tip.Y - from.Y;
+                var length = MathF.Sqrt(dx * dx + dy * dy);
+                if (length < .01f) continue;
+                var size = Math.Min(13f, length * .75f);
+                dx *= size / length; dy *= size / length;
+                using var head = new SKPath();
+                head.MoveTo(tip); head.LineTo(tip.X - dx - .41f * dy, tip.Y - dy + .41f * dx);
+                head.LineTo(tip.X - .81f * dx, tip.Y - .81f * dy);
+                head.LineTo(tip.X - dx + .41f * dy, tip.Y - dy - .41f * dx); head.Close();
+                fill.Color = color; c.DrawPath(head, fill);
             }
             c.Flush();
         }

@@ -40,8 +40,8 @@ partial class Shell
     {
         try
         {
-            if (await Dest("Мастерская.blank") is not string f) return;
-            if (File.Exists(f)) throw new IOException("Выберите новое имя проекта");
+            if (await ProjectDestination("Мастерская.blank") is not string f) return;
+
             Seed(f); Load(f); Avalonia.Threading.Dispatcher.UIThread.Post(() => b.Fit(), Avalonia.Threading.DispatcherPriority.Loaded);
         }
         catch (Exception e) { Error(e); }
@@ -67,3 +67,4 @@ partial class Shell
         }
     }
 }
+

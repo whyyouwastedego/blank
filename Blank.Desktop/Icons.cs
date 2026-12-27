@@ -3,6 +3,7 @@ sealed class Glyph : Control
 {
     static readonly Dictionary<string, string> paths = new()
     {
+        ["alert"] = "M3,12 A9,9 0 1 0 21,12 A9,9 0 1 0 3,12 M12,7 V13 M12,16 V16.5",
         ["select"] = "M4,3 L20,12 13,13 10,20 Z",
         ["hand"] = "M7,12 V6 A1.6,1.6 0 0 1 10.2,6 V11 V3.6 A1.6,1.6 0 0 1 13.4,3.6 V11 V5 A1.6,1.6 0 0 1 16.6,5 V12 V8 A1.6,1.6 0 0 1 19.8,8 V15 Q19.8,22 13,22 Q9,22 6,18 L2.5,12 Q2,9 5,10 L7,12 Z",
         ["text"] = "M4,7 V4 H20 V7 M12,4 V20 M8,20 H16",
@@ -67,3 +68,4 @@ sealed class Glyph : Control
     }
     public override void Render(DrawingContext dc) => Draw(dc, name, ink, Width, default);
 }
+

@@ -118,6 +118,7 @@ partial class Shell
         else
         {
             Divide();
+            TextBox fontInput = null;
             Control Value(string prefix, double value, Func<Item, double, Item> change, string unit = "")
             {
                 var initial = value.ToString("0.##"); var t = new TextBox
@@ -135,6 +136,7 @@ partial class Shell
                     Padding = new(1, 0),
                     BorderThickness = new(0)
                 };
+                if (unit == "px") fontInput = t;
                 var row = Line(2); if (prefix != "") row.Children.Add(Label(prefix, 11, false, Secondary)); row.Children.Add(t); if (unit != "") row.Children.Add(Label(unit, 12, false, Secondary));
                 var field = new Border { Child = row, CornerRadius = new(4), Padding = new(4, 1), Background = Brushes.Transparent, VerticalAlignment = V.Center };
                 field.PointerEntered += (_, _) => field.Background = Tint; field.PointerExited += (_, _) => field.Background = Brushes.Transparent;
@@ -142,7 +144,13 @@ partial class Shell
                 {
                     if (t.Text == initial) return;
                     if (!double.TryParse(t.Text?.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) || !double.IsFinite(d)) { t.Text = initial; return; }
-                    try { Apply(x => change(x, d), false); initial = d.ToString("0.##"); t.Text = initial; } catch (Exception ex) { t.Text = initial; Error(ex); }
+                    try
+                    {
+                        Apply(x => change(x, d), false); initial = d.ToString("0.##"); t.Text = initial;
+                        if (prefix is "W" or "H" && fontInput != null && Find(i.Id) is Item updated)
+                            fontInput.Text = updated.Font.ToString("0.##");
+                    }
+                    catch (Exception ex) { t.Text = initial; Error(ex); }
                 }
                 t.GotFocus += (_, _) => t.SelectAll(); t.LostFocus += (_, _) => Commit();
                 t.KeyDown += (_, e) => { if (e.Key == Key.Enter || e.Key == Key.Escape) { if (e.Key == Key.Escape) t.Text = initial; else Commit(); e.Handled = true; b.Focus(); } };
@@ -155,7 +163,7 @@ partial class Shell
                 Choose("Размер", dimensions);
                 if (i.WrapWidth > 0) Add(Entry("text", "По ширине текста", () => Apply(x => x with { WrapWidth = 0 })));
             }
-            else Choose("Размер", Line(5, Value("W", i.W, (x, v) => x with { W = Math.Clamp(v, 1, 1e9) }), Value("H", i.H, (x, v) => x with { H = Math.Clamp(v, 1, 1e9) })));
+            else Choose("Размер", Line(5, Value("W", i.W, (x, v) => BoardGeometry.WithSize(x, Math.Clamp(v, 1, 1e9), x.H)), Value("H", i.H, (x, v) => BoardGeometry.WithSize(x, x.W, Math.Clamp(v, 1, 1e9)))));
             Choose("Поворот", Value("", i.Angle, (x, v) => x with { Angle = v }, "°"));
             Choose("Непрозрачность", Value("", i.Opacity * 100, (x, v) => x with { Opacity = Math.Clamp(v / 100, 0, 1) }, "%"));
             if (i.Kind is not ("image" or "line" or "pen")) Choose("Размер текста", Value("", i.Font, (x, v) => x with { Font = Math.Clamp(v, 6, 300) }, "px"));

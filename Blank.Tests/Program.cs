@@ -132,18 +132,54 @@ class WindowTest : Application
                 }
                 board.Selected.Clear();
                 Drag(new Point(a.X + a.W + 6, a.Y + a.H / 2), BoardGeometry.Center(b));
-                if (updates.Count != 1 || updates[0].Kind != "edge" || updates[0].Arrow != "none" || updates[0].A != a.Id || updates[0].B != b.Id) throw new Exception($"Port drag {updates.Count}, selected {board.Selected.Count}, editing {board.Editing?.Kind}");
+                if (updates.Count != 1 || updates[0].Kind != "edge" || updates[0].Arrow != "end" || updates[0].A != a.Id || updates[0].B != b.Id) throw new Exception($"Port drag {updates.Count}, selected {board.Selected.Count}, editing {board.Editing?.Kind}");
                 board.Selected = [b.Id]; updates.Clear();
                 var corner = BoardGeometry.Rotate(b, new Point(b.X + b.W, b.Y + b.H));
                 Drag(corner, corner + BoardGeometry.Turn(new Point(b.W, b.H), b.Angle));
                 if (updates.Count != 1 || Math.Abs(updates[0].Font - b.Font * 2) > .01) throw new Exception("Text corner drag");
                 Console.WriteLine("Pointer link and resize OK");
+                foreach (var kind in new[] { "sticky", "rect", "ellipse", "frame", "card", "file", "code", "url" })
+                {
+                    var obj = sticky with { Kind = kind, Text = "Идея", X = 75, Y = 155, W = 156, H = 122, Font = 16 };
+                    board.Items = [obj]; board.Selected = [obj.Id]; board.Refresh(); updates.Clear();
+                    Drag(new Point(obj.X + obj.W, obj.Y + obj.H), new Point(obj.X + obj.W * 2, obj.Y + obj.H * 2));
+                    if (updates.Count != 1 || updates[0].Font != 32 || updates[0].W != 312 || updates[0].H != 244) throw new Exception("Scaling " + kind);
+                    if (BoardGeometry.WithSize(obj, 312, 244, true).Font != 16) throw new Exception("Alt resize");
+                }
+                var first = sticky with { X = 86, Y = 135, W = 154, H = 122, Text = "Идея", Font = 16 };
+                var second = BoardGeometry.WithSize(first, 308, 244) with { Id = "larger", X = 400, Y = 265 };
+                board.Items = [first, second, new Item { Kind = "edge", A = first.Id, B = second.Id }]; board.Selected = []; board.Refresh();
+                await Task.Delay(180); Snapshot("resized");
+                var file = Path.Combine(Path.GetDirectoryName(path)!, "Проект.blank");
+                var conflict = w.NameConflict(file);
+                var pending = conflict.ShowDialog<string>(w);
+                await Task.Delay(220);
+                if (Environment.GetEnvironmentVariable("BLANK_TEST_RENDER") is string capture)
+                {
+                    var panel = (Avalonia.Controls.Control)conflict.Content!;
+                    using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(PixelSize.FromSize(panel.Bounds.Size, 1));
+                    bitmap.Render(panel); bitmap.Save(Path.Combine(capture, "conflict.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+                }
+                conflict.Close(); await pending;
+                var message = w.ErrorDialog(new IOException("Откройте доску, чтобы добавить изображение."));
+                var showing = message.ShowDialog(w); await Task.Delay(200);
+                if (Environment.GetEnvironmentVariable("BLANK_TEST_RENDER") is string outPath)
+                {
+                    var panel = (Avalonia.Controls.Control)message.Content!;
+                    using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(PixelSize.FromSize(panel.Bounds.Size, 1));
+                    bitmap.Render(panel); bitmap.Save(Path.Combine(outPath, "error-dialog.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+                }
+                message.Close(); await showing;
+                if (Shell.FreeName(path) == path) throw new Exception("Conflict path");
+                Console.WriteLine("Caption scaling, arrows, dialog OK");
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); desktop.Shutdown(1); }
             finally { if (w.IsVisible) w.Close(); File.Delete(path); }
         }; base.OnFrameworkInitializationCompleted();
     }
 }
+
+
 
 
 

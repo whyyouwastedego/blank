@@ -156,6 +156,7 @@ sealed class Board : Control
                 }
                 return;
             }
+            List<(Point tip, Point from, IBrush ink)> arrows = [];
             foreach (var i in rows.Where(i => i.Kind == "edge"))
                 if (index.TryGetValue(i.A, out var a) && index.TryGetValue(i.B, out var b))
                 {
@@ -165,17 +166,12 @@ sealed class Board : Control
                     Point u = new(m, p.Y), v = new(m, q.Y);
                     d.DrawGeometry(null, pen, path);
                     bool bent = i.Route is "curve" or "elbow" && Math.Abs(m - q.X) > 1;
-                    void Head(Point tip, Point from)
-                    {
-                        var angle = Math.Atan2(tip.Y - from.Y, tip.X - from.X);
-                        foreach (double t in new[] { angle + .47, angle - .47 })
-                            d.DrawLine(pen, tip, new(tip.X - 12 * Math.Cos(t), tip.Y - 12 * Math.Sin(t)));
-                    }
-                    if (i.Arrow is "start" or "both") Head(p, bent ? u : q);
-                    if (i.Arrow is "end" or "both" or "") Head(q, bent ? v : p);
+                    if (i.Arrow is "start" or "both") arrows.Add((p, bent ? u : q, pen.Brush!));
+                    if (i.Arrow is "end" or "both" or "") arrows.Add((q, bent ? v : p, pen.Brush!));
                     Label(d, new(m, (p.Y + q.Y) / 2 - 22), i.Text, 14, fg);
                 }
             foreach (var i in rows.Where(i => i.Kind != "edge")) Draw(d, Live(i), hi);
+            foreach (var arrow in arrows) ArrowHead(d, arrow.tip, arrow.from, arrow.ink);
             if (draft != null) Draw(d, draft, hi);
             if (drag == "pen") for (int n = 1; n < ink.Count; n++) d.DrawLine(new Pen(fg, 2), ink[n - 1], ink[n]);
             LinkOverlay(d);
@@ -271,12 +267,13 @@ sealed class Board : Control
                 bool material = i.Kind is "file" or "card" or "url" or "code";
                 if (material)
                 {
-                    Glyph.Draw(d, i.Kind is "card" or "code" ? "note" : i.Kind, ink, 16, new Point(r.X + 15, r.Y + 14));
-                    Label(d, new(r.X + 39, r.Y + 15), i.Kind switch { "file" => "Вложение", "card" => "Markdown", "code" => "Код", _ => "Веб-страница" }, 12, ink);
+                    var scale = BoardGeometry.BadgeScale(i); var inset = BoardGeometry.Pad(i);
+                    Glyph.Draw(d, i.Kind is "card" or "code" ? "note" : i.Kind, ink, 16 * scale, new Point(r.X + inset, r.Y + inset));
+                    Label(d, new(r.X + inset + 23 * scale, r.Y + inset), i.Kind switch { "file" => "Вложение", "card" => "Markdown", "code" => "Код", _ => "Веб-страница" }, 12 * scale, ink);
                 }
                 var padding = BoardGeometry.Pad(i);
                 using var layout = BoardGeometry.Layout(i, ink, r.Width - padding * 2);
-                layout.Draw(d, new Point(r.X + padding, r.Y + (material ? 41 : padding)));
+                layout.Draw(d, new Point(r.X + padding, r.Y + BoardGeometry.TextTop(i)));
             }
         }
         if (Selected.Contains(i.Id) && Editing?.Id != i.Id)
@@ -336,6 +333,21 @@ sealed class Board : Control
     Item? Target(Point pos) => Visible().LastOrDefault(i => i.Kind != "edge" && i.Id != source &&
         (Inside(i, pos) || Sides.Any(side => ((Vector)(Dot(i, side) - pos)).Length <= 10 / Zoom)));
     string DropSide(Item item, Point pos) => Sides.FirstOrDefault(side => ((Vector)(Dot(item, side) - pos)).Length <= 10 / Zoom) ?? "auto";
+    void ArrowHead(DrawingContext d, Point tip, Point from, IBrush ink)
+    {
+        var delta = tip - from; var length = ((Vector)delta).Length;
+        if (length < .01) return;
+        var axis = delta / length;
+        var size = Math.Min(Math.Max(13, 9 / Zoom), length * .75);
+        var tail = tip - axis * size;
+        var normal = new Point(-axis.Y, axis.X) * (size * .41);
+        var head = new StreamGeometry();
+        using (var g = head.Open())
+        {
+            g.BeginFigure(tip, true); g.LineTo(tail + normal); g.LineTo(tail + axis * (size * .19)); g.LineTo(tail - normal); g.EndFigure(true);
+        }
+        d.DrawGeometry(ink, null, head);
+    }
     void LinkOverlay(DrawingContext d)
     {
         if (Graph || Editing != null) return;
@@ -344,11 +356,11 @@ sealed class Board : Control
             var dst = Target(now);
             var from = BoardGeometry.Port(src, dst ?? new Item { X = now.X, Y = now.Y, W = 0, H = 0 }, startPort);
             var to = dst == null ? now : BoardGeometry.Port(dst, src, DropSide(dst, now));
-            d.DrawLine(new Pen(blue, 1.7 / Zoom), from, to);
+            d.DrawLine(new Pen(blue, 1.7 / Zoom), from, to); ArrowHead(d, to, from, blue);
             d.DrawEllipse(blue, null, from, 3 / Zoom, 3 / Zoom);
             if (dst != null)
             {
-                d.DrawEllipse(blue, new Pen(Brushes.White, 1 / Zoom), to, 4 / Zoom, 4 / Zoom);
+
                 var mid = Box(dst).Center;
                 using var tr = d.PushTransform(Matrix.CreateTranslation(-mid.X, -mid.Y) * Matrix.CreateRotation(dst.Angle * Math.PI / 180) * Matrix.CreateTranslation(mid.X, mid.Y));
                 d.DrawRectangle(null, new Pen(blue, 1 / Zoom), Box(dst));
@@ -481,7 +493,7 @@ sealed class Board : Control
         else if (drag == "size")
         {
             var i = index[source];
-            preview[source] = BoardGeometry.Resize(i, opposite, now);
+            preview[source] = BoardGeometry.Resize(i, opposite, now, e.KeyModifiers.HasFlag(KeyModifiers.Alt));
         }
         else if (drag == "move" && Selected.Count > 0 && ((Vector)v).Length * Zoom > 2)
         {
@@ -524,7 +536,7 @@ sealed class Board : Control
         {
             var pos = World(e.GetPosition(this));
             if (Target(pos) is Item end)
-                draft = new Item { Parent = ParentId, Kind = "edge", A = source, B = end.Id, StartPort = startPort, EndPort = DropSide(end, pos), Arrow = Tool == "edge" ? "end" : "none" };
+                draft = new Item { Parent = ParentId, Kind = "edge", A = source, B = end.Id, StartPort = startPort, EndPort = DropSide(end, pos), Arrow = "end" };
         }
         if (drag == "pen" && ink.Count > 1)
         {

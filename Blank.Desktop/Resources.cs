@@ -141,7 +141,7 @@ partial class Shell
     {
         try
         {
-            if (await Source() is not string f || await Dest("Копия.blank") is not string dest) return;
+            if (await Source() is not string f || await ProjectDestination("Копия.blank") is not string dest) return;
             IsEnabled = false;
             await Task.Run(() => RestoreArchive(f, dest)); Load(dest);
         }
@@ -149,3 +149,4 @@ partial class Shell
         finally { IsEnabled = true; }
     }
 }
+

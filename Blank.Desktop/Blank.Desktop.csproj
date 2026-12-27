@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-<PropertyGroup><OutputType>WinExe</OutputType><Version>0.2.1</Version><ApplicationIcon>Blank.ico</ApplicationIcon><Product>Blank.</Product></PropertyGroup>
+<PropertyGroup><OutputType>WinExe</OutputType><Version>0.2.2</Version><ApplicationIcon>Blank.ico</ApplicationIcon><Product>Blank.</Product></PropertyGroup>
 <ItemGroup><AvaloniaResource Include="Blank.ico"/><InternalsVisibleTo Include="Blank.Tests"/><ProjectReference Include="../Blank.Interop/Blank.Interop.csproj"/>
 <PackageReference Include="Avalonia.Desktop" Version="12.2.2"/>
 <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2"/>
@@ -7,6 +7,7 @@
 <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.2"/>
 <PackageReference Include="Markdig" Version="1.8.0"/>
 </ItemGroup></Project>
+
 
 
 

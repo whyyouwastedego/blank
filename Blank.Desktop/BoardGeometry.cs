@@ -36,7 +36,9 @@ internal static class BoardGeometry
         };
         return Center(i) + Turn(offset, i.Angle);
     }
-    public static int Pad(Item item) => item.Kind == "text" ? TextInset : 16;
+    public static int Pad(Item item) => item.Kind == "text" ? TextInset : (int)Math.Clamp(Math.Min(item.W, item.H) * .12, 2, 16);
+    public static double BadgeScale(Item i) => Math.Clamp(i.Font / 16, .5, Math.Max(.5, Math.Min(i.W / 140, i.H / 70)));
+    public static double TextTop(Item i) => i.Kind is "card" or "file" or "url" or "code" ? Pad(i) + 25 * BadgeScale(i) : Pad(i);
     public static TextLayout Layout(Item i, IBrush color, double width) => new(i.Text, Face, Math.Clamp(i.Font, 6, 300), color,
         textWrapping: TextWrapping.Wrap, maxWidth: Math.Max(1, width));
     // Reposition a resized object while keeping its local origin fixed in world space.
@@ -51,8 +53,8 @@ internal static class BoardGeometry
         var origin = Rotate(i, new Point(i.X, i.Y));
         if (i.Kind == "sticky")
         {
-            using var lines = Layout(i, Brushes.Black, i.W - 32);
-            return Anchor(i with { H = Math.Max(i.H, Math.Ceiling(lines.Height) + 34) }, origin);
+            using var lines = Layout(i, Brushes.Black, i.W - 2 * Pad(i));
+            return Anchor(i with { H = Math.Max(i.H, Math.Ceiling(lines.Height) + 2 * Pad(i) + 2) }, origin);
         }
         if (i.WrapWidth < 0)
         {
@@ -68,7 +70,37 @@ internal static class BoardGeometry
         double height = Math.Ceiling(Math.Max(text.Height, i.Font * 1.15)) + 1;
         return Anchor(i with { W = width + 2 * TextInset, H = height + 2 * TextInset }, origin);
     }
-    public static Item Resize(Item item, Point fixedCorner, Point cursor)
+    public static Item WithSize(Item item, double width, double height, bool keepFont = false)
+    {
+        var resized = item with { W = width, H = height };
+        if (keepFont || item.Kind is "image" or "line" or "pen" or "edge" || item.W <= 0 || item.H <= 0) return resized;
+        // Uniform scaling doubles the point size exactly. Non-uniform drags preserve glyph proportions.
+        var scale = Math.Sqrt((width / item.W) * (height / item.H));
+        var desired = Math.Clamp(item.Font * scale, 6, 300);
+        if (item.Text.Length > 0 && desired > 6)
+        {
+            bool Fits(double font)
+            {
+                var candidate = resized with { Font = font };
+                var pad = Pad(candidate);
+                var top = TextTop(candidate);
+                using var layout = Layout(candidate, Brushes.Black, width - 2 * pad);
+                return layout.Height <= height - top - pad && layout.Width <= width - 2 * pad + .5;
+            }
+            if (!Fits(desired))
+            {
+                double lo = 6, hi = desired;
+                for (int step = 0; step < 8; step++)
+                {
+                    var mid = (lo + hi) / 2;
+                    if (Fits(mid)) lo = mid; else hi = mid;
+                }
+                desired = lo;
+            }
+        }
+        return resized with { Font = Math.Round(desired, 2) };
+    }
+    public static Item Resize(Item item, Point fixedCorner, Point cursor, bool keepFont = false)
     {
         var axis = Turn(cursor - fixedCorner, -item.Angle);
         double width = Math.Max(4, Math.Abs(axis.X)), height = Math.Max(4, Math.Abs(axis.Y));
@@ -79,7 +111,7 @@ internal static class BoardGeometry
             var font = Math.Clamp(item.Font * scale, 6, 300);
             changed = Measure(item with { Font = font, WrapWidth = item.WrapWidth * font / Math.Max(1, item.Font) });
         }
-        else changed = item with { W = width, H = height };
+        else changed = WithSize(item, width, height, keepFont);
         var diagonal = new Point(axis.X < 0 ? -changed.W : changed.W, axis.Y < 0 ? -changed.H : changed.H);
         var center = fixedCorner + Turn(diagonal / 2, item.Angle);
         return changed with { X = center.X - changed.W / 2, Y = center.Y - changed.H / 2 };

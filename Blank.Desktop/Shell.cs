@@ -31,7 +31,6 @@ partial class Shell : Window
         return Press(Label(s, 13, on, on ? Brushes.White : Ink), f, tip, on ? blue : null, on ? Brush.Parse("#154ED6") : null, 10, 32);
     }
     void Guard(Action a) { try { a(); } catch (Exception ex) { Error(ex); } }
-    void Error(Exception e) { var w = new Window { Title = "Blank.", Width = 440, Height = 180, Content = new TextBlock { Text = e.Message, Margin = new(24), TextWrapping = TextWrapping.Wrap } }; w.Show(this); }
     Border Box(Control c, int pad = 8) => new() { Child = c, Padding = new(pad), Background = panel, BorderBrush = line, BorderThickness = new(1) };
     static DockPanel ArrangeDock(Control main, params (Control c, Dock side)[] parts) { var d = new DockPanel(); foreach (var (c, side) in parts) { DockPanel.SetDock(c, side); d.Children.Add(c); } d.Children.Add(main); return d; }
     static ScrollViewer Scroll(Control c, bool horiz = false) => new() { Content = c, HorizontalScrollBarVisibility = horiz ? Avalonia.Controls.Primitives.ScrollBarVisibility.Auto : Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = horiz ? Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled : Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
@@ -56,7 +55,7 @@ partial class Shell : Window
     IEnumerable<string> Recents() => File.Exists(recent) ? File.ReadAllLines(recent).Where(File.Exists) : [];
     async Task<string> Dest(string name) => (await StorageProvider.SaveFilePickerAsync(new() { SuggestedFileName = name, DefaultExtension = Path.GetExtension(name).TrimStart('.') }))?.TryGetLocalPath();
     async Task<string> Source() => (await StorageProvider.OpenFilePickerAsync(new() { AllowMultiple = false })).FirstOrDefault()?.TryGetLocalPath();
-    async void Pick(bool create) { try { var f = create ? await Dest("Проект.blank") : await Source(); if (f != null) { if (create && File.Exists(f)) throw new IOException("Выберите новое имя"); Load(f); } } catch (Exception e) { Error(e); } }
+    async void Pick(bool create) { try { var f = create ? await ProjectDestination("Проект.blank") : await Source(); if (f != null) { if (create) { using var reservation = new FileStream(f, FileMode.CreateNew, FileAccess.Write); } Load(f); } } catch (Exception e) { Error(e); } }
     internal void Load(string f, bool trackRecent = true)
     {
         var c = new Core(f); Snapshot s; try { s = c.Call(new { op = "list" }); } catch { c.Dispose(); throw; }
@@ -118,12 +117,6 @@ partial class Shell : Window
             var results = db.Call(new { op = "search", q }).Items.Select(i => i.Id).ToHashSet(); foreach (var i in all.Where(i => results.Contains(i.Id))) Add(i, 0);
             if (results.Count == 0) tree.Children.Add(Label("Нет совпадений", 12, false, Secondary));
         });
-    }
-    void Ask(string title, string value, Action<string> ok)
-    {
-        var input = new TextBox { Text = value }; var d = new Window { RequestedThemeVariant = RequestedThemeVariant, Title = title, Width = 390, Height = 160, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        void Done() { d.Close(); Guard(() => ok(input.Text ?? "")); }
-        d.Content = new StackPanel { Margin = new(18), Spacing = 10, Children = { input, B("Готово", Done, true) } }; input.KeyDown += (_, e) => { if (e.Key == Key.Enter) Done(); }; d.Opened += (_, _) => { input.Focus(); input.SelectAll(); }; d.ShowDialog(this);
     }
     void New(string kind) => Ask("Название", kind switch { "board" => "Доска", "folder" => "Папка", _ => "Заметка" }, t => { var i = new Item { Kind = kind, Text = t, Parent = folder }; Edit([i]); if (kind == "folder") { folder = i.Id; Tree(); } else Go(i.Id); });
     internal void Jump(Item i) { if (i.Kind == "project") { Filter(""); return; } if (i.Kind == "folder") { folder = i.Id; layers = false; Tree(); return; } if (i.Kind is "note" or "board") Go(i.Id); else if (Find(i.Parent)?.Kind == "board") { Go(i.Parent); b.Selected = [i.Id]; b.FocusItem(i); Inspector(); } }
