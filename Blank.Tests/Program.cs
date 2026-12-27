@@ -1,8 +1,43 @@
 using Avalonia.Input;
 using Avalonia;
+using System.Text.Json;
+if (args.Contains("--discord"))
+{
+    // Explicit opt-in only. Normal tests must never publish a real activity.
+    using var rpc = new DiscordPresence();
+    var replies = System.Threading.Channels.Channel.CreateUnbounded<JsonElement>();
+    rpc.Acknowledged += data => replies.Writer.TryWrite(data);
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+    foreach (var view in new[] { WorkspaceView.Library, WorkspaceView.Board })
+    {
+        rpc.Show(view);
+        var response = await replies.Reader.ReadAsync(deadline.Token);
+        var expected = Activity(rpc, view);
+        var logo = response.GetProperty("assets").GetProperty("large_image").GetString();
+        var start = response.GetProperty("timestamps").GetProperty("start").GetInt64();
+        if (response.GetProperty("application_id").ToString() != DiscordPresence.ApplicationId ||
+            response.GetProperty("details").GetString() != expected.GetProperty("details").GetString() ||
+            start != expected.GetProperty("timestamps").GetProperty("start").GetInt64() * 1000 ||
+            !ulong.TryParse(logo, out _))
+            throw new Exception("Unexpected Discord activity");
+        Console.WriteLine($"Discord RPC {view} OK, logo {logo}, start {start}");
+    }
+    return;
+}
 if (args.Contains("--window"))
 {
     AppBuilder.Configure<WindowTest>().UsePlatformDetect().WithInterFont().StartWithClassicDesktopLifetime(args); return;
+}
+static JsonElement Activity(DiscordPresence rpc, WorkspaceView view) =>
+    JsonSerializer.Deserialize<JsonElement>(rpc.Activity(view)).GetProperty("args").GetProperty("activity");
+using (var rpc = new DiscordPresence())
+{
+    var activities = Enum.GetValues<WorkspaceView>().Select(v => Activity(rpc, v)).ToArray();
+    if (activities.Select(a => a.GetProperty("details").GetString()).Distinct().Count() != 4 ||
+        activities.Select(a => a.GetProperty("timestamps").GetProperty("start").GetInt64()).Distinct().Count() != 1 ||
+        activities.Any(a => a.EnumerateObject().Count() != 3 || a.GetProperty("assets").GetProperty("large_image").GetString() != "blank"))
+        throw new Exception("Discord activity");
+    Console.WriteLine("Discord activity templates OK");
 }
 var file = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".blank");
 using (var c = new Core(file))
@@ -70,7 +105,7 @@ class WindowTest : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop) return;
-        var w = new Shell(); desktop.MainWindow = w;
+        var w = new Shell(enableDiscord: false); desktop.MainWindow = w;
         w.Opened += async (_, _) =>
         {
             var path = Path.Combine(Path.GetTempPath(), "Blank-UI-" + Guid.NewGuid().ToString("N") + ".blank");

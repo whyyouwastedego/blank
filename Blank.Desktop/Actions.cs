@@ -71,7 +71,7 @@ partial class Shell
         void Fill()
         {
             list.Children.Clear(); void Add(string s, Action a) { if (s.Contains(q.Text ?? "", StringComparison.OrdinalIgnoreCase)) list.Children.Add(B(s, () => { win.Close(); a(); })); }
-            Add("Новая доска", () => New("board")); Add("Новая заметка", () => New("note")); Add("Граф", () => Go("@")); Add("Сочетания клавиш", Preferences); Add("Тема", Theme); Add("Сохранить", Save);
+            Add("Новая доска", () => New("board")); Add("Новая заметка", () => New("note")); Add("Граф", () => Go("@")); Add("Настройки · Discord и сочетания клавиш", Preferences); Add("Тема", Theme); Add("Сохранить", Save);
             if (b.ParentId != "") { Add("Фрагмент кода", () => Tool("code")); foreach (var (s, a) in Commands()) Add(s, a); foreach (var (id, g, t) in modes) Add(ToolTipText(id, t), () => Tool(id)); }
         }
         q.TextChanged += (_, _) => Fill(); Fill(); win.Content = Box(ArrangeDock(Scroll(list), (q, Dock.Top))); win.Opened += (_, _) => q.Focus(); win.ShowDialog(this);

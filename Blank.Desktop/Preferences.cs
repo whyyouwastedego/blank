@@ -41,7 +41,20 @@ partial class Shell
     static string Chord(KeyEventArgs e) => (e.KeyModifiers.HasFlag(KeyModifiers.Control) ? "Ctrl+" : "") + (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? "Shift+" : "") + (e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? "Alt+" : "") + e.Key;
     void Preferences()
     {
-        var w = ViewWindow("Сочетания клавиш"); w.Width = 490; w.Height = 608;
+        var w = ViewWindow("Настройки"); w.Width = 490; w.Height = 640;
+        var discord = new ToggleSwitch { IsChecked = shareActivity, OnContent = "", OffContent = "", MinWidth = 0 };
+        Avalonia.Automation.AutomationProperties.SetName(discord, "Показывать активность в Discord");
+        var header = new StackPanel
+        {
+            Spacing = 4,
+            Children =
+            {
+                ArrangeDock(Label("Показывать активность в Discord", 14, true), (discord, Dock.Right)),
+                Label("В профиле видны раздел и время работы в Blank.", 12, false, Secondary),
+                Label("Названия проектов и содержимое остаются на устройстве.", 12, false, Secondary),
+                Rule(), Label("Сочетания клавиш", 14, true)
+            }
+        };
         var next = new Dictionary<string, string>(bindings);
         var list = new StackPanel { Spacing = 5 }; var help = Label("Выберите команду и нажмите новое сочетание.", 12, false, Secondary);
         string capture = null;
@@ -68,10 +81,20 @@ partial class Shell
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         var footer = Line(8, B("По умолчанию", () => { capture = null; next = new(shortcuts); Refresh(); }), B("Сохранить", () =>
         {
+            bool enabled = discord.IsChecked == true;
+            if (enabled != shareActivity)
+            {
+                if (enabled) File.Delete(DisablePresenceFile);
+                else File.WriteAllText(DisablePresenceFile, "1");
+                shareActivity = enabled;
+                if (enabled) UpdatePresence();
+                else { presence?.Dispose(); presence = null; }
+            }
             File.WriteAllText(PreferencesFile, JsonSerializer.Serialize(next)); bindings = next; w.Close(); if (db != null) { Remember(); Editor(); }
         }, true));
         footer.Margin = new(0, 14, 0, 0); help.Margin = new(0, 0, 0, 14);
-        Refresh(); w.Content = Box(ArrangeDock(Scroll(list), (help, Dock.Top), (footer, Dock.Bottom)), 20); w.ShowDialog(this);
+        header.Children.Add(help);
+        Refresh(); w.Content = Box(ArrangeDock(Scroll(list), (header, Dock.Top), (footer, Dock.Bottom)), 20); w.ShowDialog(this);
     }
     string ToolTipText(string id, string fallback)
     {

@@ -68,7 +68,7 @@ partial class Shell
         void Maximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
         var max = Icon("rect", "Размер окна", Maximize, false, 36, 13);
         var close = Press(new Glyph("close", Secondary, 17), Close, "Закрыть", null, Brush.Parse(dark ? "#782E3D" : "#FFE0E0"), 0, 36); close.Width = 36;
-        var actions = Line(2, Icon("keyboard", "Сочетания клавиш", Preferences), ThemeButton(), Rule(true), min, max, close);
+        var actions = Line(2, Icon("settings", "Настройки", Preferences), ThemeButton(), Rule(true), min, max, close);
         var first = Line(5); if (editor) first.Children.Add(Press(Wordmark(21), Home, "К проектам")); else first.Children.Add(Label("   Библиотека", 12, true, Secondary));
         Control middle = new Border();
         if (editor)

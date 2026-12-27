@@ -34,23 +34,34 @@ partial class Shell : Window
     Border Box(Control c, int pad = 8) => new() { Child = c, Padding = new(pad), Background = panel, BorderBrush = line, BorderThickness = new(1) };
     static DockPanel ArrangeDock(Control main, params (Control c, Dock side)[] parts) { var d = new DockPanel(); foreach (var (c, side) in parts) { DockPanel.SetDock(c, side); d.Children.Add(c); } d.Children.Add(main); return d; }
     static ScrollViewer Scroll(Control c, bool horiz = false) => new() { Content = c, HorizontalScrollBarVisibility = horiz ? Avalonia.Controls.Primitives.ScrollBarVisibility.Auto : Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = horiz ? Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled : Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
-    public Shell()
+    DiscordPresence presence;
+    readonly bool enableDiscord;
+    static string DisablePresenceFile => Path.Combine(home, "discord-off");
+    bool shareActivity = !File.Exists(DisablePresenceFile);
+    WorkspaceView CurrentView => db == null ? WorkspaceView.Library : active == "@" ? WorkspaceView.Graph
+        : Find(active)?.Kind == "note" ? WorkspaceView.Note : WorkspaceView.Board;
+    void UpdatePresence()
     {
+        if (shareActivity && IsVisible && enableDiscord) (presence ??= new DiscordPresence()).Show(CurrentView);
+    }
+    public Shell(bool enableDiscord = true)
+    {
+        this.enableDiscord = enableDiscord;
         using (var iconData = Avalonia.Platform.AssetLoader.Open(new Uri("avares://Blank.Desktop/Blank.ico"))) base.Icon = new WindowIcon(iconData);
         Directory.CreateDirectory(home); ReadBindings(); Width = 1350; Height = 850; MinWidth = 1040; MinHeight = 580; FontFamily = new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter"); WindowDecorations = WindowDecorations.BorderOnly; FontSize = 13; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Closing += (_, e) => { try { Save(); } catch (Exception ex) { e.Cancel = true; Error(ex); } };
-        Closed += (_, _) => db?.Dispose();
+        Closed += (_, _) => { presence?.Dispose(); db?.Dispose(); };
         AddHandler(KeyDownEvent, Keys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         KeyUp += (_, e) => { if (e.Key == Key.Space) b.Space = false; };
         Home();
-        Opened += (_, _) => { var arg = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(File.Exists); if (File.Exists(arg)) Guard(() => Load(arg)); };
+        Opened += (_, _) => { var arg = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(File.Exists); if (File.Exists(arg)) Guard(() => Load(arg)); UpdatePresence(); };
     }
     new void Theme() { dark = !dark; var f = Path.Combine(home, "dark"); if (dark) File.WriteAllText(f, "1"); else File.Delete(f); ApplyTheme(); if (db == null) Home(); else { Remember(); Editor(); } }
     void ApplyTheme() { RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light; Background = bg; }
     void Home()
     {
         Save(); db?.Dispose(); db = null; Title = "Blank."; ApplyTheme();
-        StartPage();
+        StartPage(); UpdatePresence();
     }
     IEnumerable<string> Recents() => File.Exists(recent) ? File.ReadAllLines(recent).Where(File.Exists) : [];
     async Task<string> Dest(string name) => (await StorageProvider.SaveFilePickerAsync(new() { SuggestedFileName = name, DefaultExtension = Path.GetExtension(name).TrimStart('.') }))?.TryGetLocalPath();
@@ -124,6 +135,7 @@ partial class Shell : Window
     {
         finishTyping?.Invoke(); Remember(); if (id != "@" && Find(id)?.Kind is not ("note" or "board")) id = all.FirstOrDefault(i => i.Kind == "board")?.Id ?? "@";
         active = id; tabs.RemoveAll(x => Find(x) == null); if (id != "@" && !tabs.Contains(id)) tabs.Add(id);
+        UpdatePresence();
         Tabs(); center.Children.Clear(); tools = Row(); props.Children.Clear(); noteTab = false; b.Selected.Clear(); b.ParentId = ""; b.Graph = id == "@"; b.Items = []; b.Refresh(); tray = null; scaleBar = null; Tree();
         if (autoInspector) ShowProps(b.Graph || Find(id)?.Kind == "note");
         if (Find(id)?.Kind == "note") { Note(Find(id)); return; }
