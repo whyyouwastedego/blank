@@ -29,16 +29,20 @@ if (args.Contains("--window"))
     AppBuilder.Configure<WindowTest>().UsePlatformDetect().WithInterFont().StartWithClassicDesktopLifetime(args); return;
 }
 static JsonElement Activity(DiscordPresence rpc, WorkspaceView view) =>
-    JsonSerializer.Deserialize<JsonElement>(rpc.Activity(view)).GetProperty("args").GetProperty("activity");
+    JsonSerializer.Deserialize<JsonElement>(rpc.Activity(view, "test")).GetProperty("args").GetProperty("activity");
 using (var rpc = new DiscordPresence())
 {
     var activities = Enum.GetValues<WorkspaceView>().Select(v => Activity(rpc, v)).ToArray();
     if (activities.Select(a => a.GetProperty("details").GetString()).Distinct().Count() != 4 ||
         activities.Select(a => a.GetProperty("timestamps").GetProperty("start").GetInt64()).Distinct().Count() != 1 ||
-        activities.Any(a => a.EnumerateObject().Count() != 3 || a.GetProperty("assets").GetProperty("large_image").GetString() != "blank"))
+        activities.Any(a => a.EnumerateObject().Count() != 4 || a.GetProperty("type").GetInt32() != 0 ||
+            a.GetProperty("assets").GetProperty("large_image").GetString() != "blank"))
         throw new Exception("Discord activity");
+    if (!Enumerable.Range(0, 7).Select(DiscordPresence.RetrySeconds).SequenceEqual(new[] {5, 15, 30, 60, 120, 300, 300}))
+        throw new Exception("Discord backoff");
     Console.WriteLine("Discord activity templates OK");
 }
+await DiscordTests.CheckSession();
 var file = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".blank");
 using (var c = new Core(file))
 {

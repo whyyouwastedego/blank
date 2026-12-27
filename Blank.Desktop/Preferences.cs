@@ -44,14 +44,23 @@ partial class Shell
         var w = ViewWindow("Настройки"); w.Width = 490; w.Height = 640;
         var discord = new ToggleSwitch { IsChecked = shareActivity, OnContent = "", OffContent = "", MinWidth = 0 };
         Avalonia.Automation.AutomationProperties.SetName(discord, "Показывать активность в Discord");
+        var status = Label("", 12, true, Accent);
+        void ShowStatus() => status.Text = shareActivity
+            ? presence?.Status ?? "Подключение к Discord…" : "Отправка статуса отключена";
+        ShowStatus();
+        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        timer.Tick += (_, _) => ShowStatus();
+        w.Opened += (_, _) => timer.Start();
+        w.Closed += (_, _) => timer.Stop();
         var header = new StackPanel
         {
             Spacing = 4,
             Children =
             {
                 ArrangeDock(Label("Показывать активность в Discord", 14, true), (discord, Dock.Right)),
-                Label("В профиле видны раздел и время работы в Blank.", 12, false, Secondary),
-                Label("Названия проектов и содержимое остаются на устройстве.", 12, false, Secondary),
+                status,
+                Label("Blank отправляет только раздел и время сеанса.", 12, false, Secondary),
+                Label("Видимость зависит от настроек Discord.", 12, false, Secondary),
                 Rule(), Label("Сочетания клавиш", 14, true)
             }
         };

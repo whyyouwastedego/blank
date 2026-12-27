@@ -17,8 +17,14 @@ internal sealed class DiscordPresence : IDisposable
     WorkspaceView? last;
     Task worker;
     bool disposed;
+    int failures;
+    internal volatile string Status = "Подключение к Discord…";
+    internal static int RetrySeconds(int failures) => failures switch
+    {
+        <= 0 => 5, 1 => 15, 2 => 30, 3 => 60, 4 => 120, _ => 300
+    };
 
-    internal byte[] Activity(WorkspaceView view) => JsonSerializer.SerializeToUtf8Bytes(new
+    internal byte[] Activity(WorkspaceView view, string nonce) => JsonSerializer.SerializeToUtf8Bytes(new
     {
         cmd = "SET_ACTIVITY",
         args = new
@@ -26,6 +32,7 @@ internal sealed class DiscordPresence : IDisposable
             pid = Environment.ProcessId,
             activity = new
             {
+                type = 0,
                 details = view switch
                 {
                     WorkspaceView.Board => "Работает на доске",
@@ -37,7 +44,7 @@ internal sealed class DiscordPresence : IDisposable
                 assets = new { large_image = "blank", large_text = "Blank." }
             }
         },
-        nonce = Guid.NewGuid().ToString()
+        nonce
     });
 
     internal void Show(WorkspaceView view)
@@ -51,8 +58,21 @@ internal sealed class DiscordPresence : IDisposable
     async Task Run(CancellationToken token)
     {
         current = await changes.Reader.ReadAsync(token);
+        // The local RPC interface does not expose HTTP Retry-After. A launcher
+        // that knows the deadline can defer this process without polling Discord.
+        if (DateTimeOffset.TryParse(Environment.GetEnvironmentVariable("BLANK_DISCORD_RESUME_AT"), out var resume))
+        {
+            var remaining = resume - DateTimeOffset.UtcNow;
+            if (remaining > TimeSpan.Zero && remaining <= TimeSpan.FromDays(1))
+            {
+                Status = $"Пауза до {resume.ToLocalTime():HH:mm:ss} · затем подключимся автоматически";
+                await Task.Delay(remaining, token);
+            }
+        }
         while (!token.IsCancellationRequested)
         {
+            bool found = false;
+            string problem = "Discord не запущен";
             try
             {
                 for (int i = 0; i < 10; i++)
@@ -61,6 +81,9 @@ internal sealed class DiscordPresence : IDisposable
                         PipeOptions.Asynchronous, System.Security.Principal.TokenImpersonationLevel.Identification);
                     try { await pipe.ConnectAsync(100, token); }
                     catch (TimeoutException) { continue; }
+                    found = true;
+                    Status = "Подключение к Discord…";
+                    problem = "Discord не подтвердил статус";
                     await Session(pipe, token);
                     break;
                 }
@@ -68,9 +91,14 @@ internal sealed class DiscordPresence : IDisposable
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or TimeoutException or JsonException or InvalidOperationException)
             {
                 // Discord is optional and can restart while Blank is open.
-                System.Diagnostics.Debug.WriteLine(e.Message);
+                if (e is UnauthorizedAccessException) problem = "Нет доступа к Discord";
+                else if (found) problem = "Связь с Discord прервана";
             }
-            await Task.Delay(TimeSpan.FromSeconds(5), token);
+            // Keep looking for a local client. Back off when it is running but
+            // cannot resolve the application or acknowledge the activity.
+            int delay = RetrySeconds(found ? ++failures : 0);
+            Status = $"{problem} · повтор в {DateTime.Now.AddSeconds(delay):HH:mm:ss}";
+            await Task.Delay(TimeSpan.FromSeconds(delay), token);
         }
     }
 
@@ -78,7 +106,7 @@ internal sealed class DiscordPresence : IDisposable
 
     // Only the background worker touches this value. Keep it across reconnects.
     WorkspaceView current;
-    async Task Session(Stream pipe, CancellationToken token)
+    internal async Task Session(Stream pipe, CancellationToken token)
     {
         using var session = CancellationTokenSource.CreateLinkedTokenSource(token);
         var ct = session.Token;
@@ -88,19 +116,37 @@ internal sealed class DiscordPresence : IDisposable
             await Send(pipe, Handshake, JsonSerializer.SerializeToUtf8Bytes(new { v = 1, client_id = ApplicationId }), ct);
             var ready = await Receive(pipe, ct);
             if (!ready.TryGetProperty("evt", out var evt) || evt.GetString() != "READY") return;
-            session.CancelAfter(Timeout.InfiniteTimeSpan);
             while (changes.Reader.TryRead(out var newer)) current = newer;
-            await Send(pipe, Frame, Activity(current), ct);
+            string nonce = null;
+            async Task Publish()
+            {
+                nonce = Guid.NewGuid().ToString();
+                Status = "Ожидание ответа Discord…";
+                session.CancelAfter(TimeSpan.FromSeconds(15));
+                await Send(pipe, Frame, Activity(current, nonce), ct);
+            }
+            await Publish();
             var incoming = Receive(pipe, ct);
-            var changed = changes.Reader.WaitToReadAsync(ct).AsTask();
+            Task<bool> changed = null;
             while (!ct.IsCancellationRequested)
             {
-                if (await Task.WhenAny(incoming, changed) == incoming)
+                // Only one update in flight. Newer tabs wait in the bounded channel.
+                if (nonce == null) changed ??= changes.Reader.WaitToReadAsync(ct).AsTask();
+                if (changed == null || await Task.WhenAny(incoming, changed) == incoming)
                 {
                     var message = await incoming;
                     if (message.TryGetProperty("evt", out var kind) && kind.GetString() == "ERROR") return;
                     if (message.TryGetProperty("cmd", out var command) && command.GetString() == "SET_ACTIVITY"
-                        && message.TryGetProperty("data", out var data)) Acknowledged?.Invoke(data);
+                        && nonce != null && message.TryGetProperty("nonce", out var reply) && reply.GetString() == nonce
+                        && message.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
+                        && data.TryGetProperty("application_id", out var id) && id.ToString() == ApplicationId)
+                    {
+                        session.CancelAfter(Timeout.InfiniteTimeSpan);
+                        failures = 0;
+                        Status = "Discord принял статус";
+                        nonce = null;
+                        Acknowledged?.Invoke(data);
+                    }
                     incoming = Receive(pipe, ct);
                 }
                 else
@@ -111,9 +157,9 @@ internal sealed class DiscordPresence : IDisposable
                     if (changes.Reader.TryRead(out var next) && next != current)
                     {
                         current = next;
-                        await Send(pipe, Frame, Activity(current), ct);
+                        await Publish();
                     }
-                    changed = changes.Reader.WaitToReadAsync(ct).AsTask();
+                    changed = null;
                 }
             }
         }
