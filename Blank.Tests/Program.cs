@@ -1,5 +1,6 @@
 using Avalonia.Input;
 using Avalonia;
+using Avalonia.VisualTree;
 using System.Text.Json;
 if (args.Contains("--discord"))
 {
@@ -110,11 +111,42 @@ class WindowTest : Application
     {
         if (ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop) return;
         var w = new Shell(enableDiscord: false); desktop.MainWindow = w;
+        var frames = Environment.GetEnvironmentVariable("BLANK_INTRO_PREVIEW");
+        if (frames != null)
+        {
+            w.Width = 1280; w.Height = 720;
+            w.StartPage(Array.Empty<string>());
+        }
         w.Opened += async (_, _) =>
         {
             var path = Path.Combine(Path.GetTempPath(), "Blank-UI-" + Guid.NewGuid().ToString("N") + ".blank");
             try
             {
+                if (frames != null)
+                {
+                    Directory.CreateDirectory(frames);
+                    await Task.Delay(200);
+                    var root = (Avalonia.Controls.Control)w.Content;
+                    var waves = root.GetVisualDescendants().OfType<LibraryWaves>().Single();
+                    int count = (int)Math.Ceiling(LibraryWaves.Duration * 60);
+                    var size = PixelSize.FromSize(root.Bounds.Size, 1);
+                    for (int i = 0; i <= count; i++)
+                    {
+                        waves.Seek(i / 60d);
+                        using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(size);
+                        bitmap.Render(root);
+                        bitmap.Save(Path.Combine(frames, $"{i:D3}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+                        if (i % 6 == 0) await Task.Yield();
+                    }
+                    Console.WriteLine($"Intro {count+1} frames at {size}");
+                    return;
+                }
+                var intro = w.GetVisualDescendants().OfType<LibraryWaves>().Single();
+                for (int wait = 0; wait < 60 && intro.Elapsed == 0; wait++) await Task.Delay(50);
+                if (intro.Elapsed <= 0) throw new Exception("Library animation stalled");
+                intro.Skip();
+                if (intro.Skip() || intro.Elapsed != LibraryWaves.Duration) throw new Exception("Library skip");
+                Console.WriteLine("Library intro and skip OK");
                 Shell.Seed(path); List<Item> list;
                 using (var c = new Core(path)) list = c.Call(new { op = "list" }).Items;
                 w.Load(path, false); await Task.Delay(300);

@@ -2,11 +2,11 @@ using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 partial class Shell
 {
-    void StartPage()
+    bool firstLibrary = true;
+    internal void StartPage(IEnumerable<string> files = null)
     {
-        var grid = new Grid { ColumnDefinitions = new("312,*"), Background = panel };
-        var side = new StackPanel { Spacing = 7, Margin = new(32, 34) };
-        var title = Wordmark(30); title.Margin = new(0, 0, 0, 18); side.Children.Add(title);
+        var grid = new Grid { ColumnDefinitions = new("312,*"), Background = panel, ClipToBounds = true };
+        var side = new StackPanel { Spacing = 7, Margin = new(32, 94, 32, 32) };
         var create = Primary("plus", "Новый проект", () => Pick(true)); create.HorizontalAlignment = HorizontalAlignment.Stretch; side.Children.Add(create);
         side.Children.Add(Entry("folder", "Открыть проект", () => Pick(false), height: 38));
         side.Children.Add(Entry("archive", "Распаковать архив", Import, height: 38));
@@ -19,7 +19,7 @@ partial class Shell
         void Recent()
         {
             list.Children.Clear();
-            foreach (var f in Recents().Where(x => Path.GetFileNameWithoutExtension(x).Contains(q.Text ?? "", StringComparison.OrdinalIgnoreCase)))
+            foreach (var f in (files ?? Recents()).Where(x => Path.GetFileNameWithoutExtension(x).Contains(q.Text ?? "", StringComparison.OrdinalIgnoreCase)))
             {
                 var info = new FileInfo(f); var icon = new Border { CornerRadius = new(9), Width = 38, Height = 38, Background = Active, Child = new Glyph("board", Accent, 20), Margin = new(0, 0, 15, 0) };
                 var copy = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { Label(Path.GetFileNameWithoutExtension(f), 15, true), Label(info.DirectoryName, 12, false, Secondary) } };
@@ -34,6 +34,15 @@ partial class Shell
         }
         q.TextChanged += (_, _) => Recent(); Recent();
         var scroll = Scroll(main); Grid.SetColumn(scroll, 1); grid.Children.Add(scroll);
+        var waves = new LibraryWaves(dark, firstLibrary, FontFamily);
+        firstLibrary = false;
+        Grid.SetColumnSpan(waves, 2);
+        grid.Children.Add(waves);
+        grid.AddHandler(PointerPressedEvent, (_, e) => { if (waves.Skip()) e.Handled = true; },
+            Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        grid.AddHandler(KeyDownEvent, (_, _) => waves.Skip(), Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        grid.PointerMoved += (_, e) => waves.Hover(e.GetPosition(waves));
+        grid.PointerExited += (_, _) => waves.Hover(new(-1, -1));
         Content = ArrangeDock(grid, (Header(false), Dock.Top));
     }
     async void Tutorial()
